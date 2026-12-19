@@ -5,22 +5,19 @@ clean:
     swift package clean
     rm -rf .build
 
-test:
+test: build
     swift test
 
 lint:
-    @if command -v swiftformat > /dev/null; then \
-        swiftformat . --lint; \
-    else \
-        echo "swiftformat not found, skipping lint"; \
-    fi
+    swiftformat . --lint
+    swiftlint lint --strict
+    actionlint
+    swift build --build-tests --enable-index-store -Xswiftc -warnings-as-errors
+    # Swift 6.4 writes the SwiftPM index store to .build/out/v5; fall back to .build/debug/index/store for native builds.
+    index_store=".build/out/v5"; [ -d "$index_store" ] || index_store=".build/debug/index/store"; periphery scan --skip-build --index-store-path "$index_store" --strict
 
 fmt:
-    @if command -v swiftformat > /dev/null; then \
-        swiftformat .; \
-    else \
-        echo "swiftformat not found, skipping fmt"; \
-    fi
+    swiftformat .
 
 run:
     swift run richclip

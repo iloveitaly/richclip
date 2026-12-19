@@ -1,4 +1,7 @@
 [tools]
+actionlint = "latest"
 just = "latest"
-swift = "6.2.4"
+periphery = "latest"
+swift = "6.4.4"
 swiftformat = { version = "latest", no_app = "true", rename_exe = "swiftformat" }
+swiftlint = "latest"

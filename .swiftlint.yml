@@ -1,0 +1,20 @@
+excluded:
+  - .build
+
+disabled_rules:
+  - identifier_name
+  - line_length
+  - nesting
+  - opening_brace
+  - trailing_comma
+
+opt_in_rules:
+  - empty_count
+  - empty_string
+  - explicit_init
+  - fatal_error_message
+  - first_where
+  - force_unwrapping
+  - last_where
+  - redundant_nil_coalescing
+  - sorted_first_last
