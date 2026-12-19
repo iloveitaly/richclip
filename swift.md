@@ -8,16 +8,19 @@ This document is a comprehensive retrospective and blueprint for building, testi
 We use [`mise`](https://mise.jdx.dev/) as the definitive source of truth for all environment dependencies.
 
 **What we learned:**
-*   **The Toolchain:** A standard Swift project requires `swift`, `just` (for task running), and `swiftformat` (for linting/formatting).
+*   **The Toolchain:** A standard Swift project requires `swift`, `just` (for task running), `swiftformat`, `swiftlint`, `periphery`, and `actionlint`.
 *   **Mise Configuration:** 
     ```toml
     [tools]
+    actionlint = "latest"
     just = "latest"
-    swift = "6.1"
+    periphery = "latest"
+    swift = "6.4.4"
     swiftformat = { version = "latest", no_app = "true", rename_exe = "swiftformat" }
+    swiftlint = "latest"
     ```
-*   **The `.swift-version` Gotcha:** `swiftformat` will emit warnings and silently disable certain formatting features if it cannot infer the Swift compiler version. You **must** include a `.swift-version` file at the root of the repo (e.g., containing `6.1`).
-*   **CI Integration:** When using `jdx/mise-action@v3` in GitHub Actions, `install: true` is the default behavior. However, because the `swift` plugin for mise is currently considered experimental, you **must** explicitly pass `experimental: true` to the action, otherwise the CI will fail to install Swift.
+*   **The `.swift-version` Gotcha:** `swiftformat` will emit warnings and silently disable certain formatting features if it cannot infer the Swift compiler version. You **must** include a `.swift-version` file at the root of the repo (e.g., containing `6.4`).
+*   **CI Integration:** When using `jdx/mise-action@v5` in GitHub Actions, `install: true` is the default behavior. However, because the `swift` plugin for mise is currently considered experimental, you **must** explicitly pass `experimental: true` to the action, otherwise the CI will fail to install Swift.
 
 ### `Package.swift` Setup
 When initializing with `swift package init --type executable`, pay close attention to the `swift-tools-version` at the top of `Package.swift`. 
@@ -83,13 +86,16 @@ Run `just lint`, `just test`, and `just build` on every push to `master` and eve
     ```
 
 ### Packaging Assets
-When zipping the binary for GitHub Releases, use `zip -j` (junk paths). If you don't, the ZIP file will contain the entire `.build/apple/Products/Release/` directory tree, confusing end users.
+When zipping the binary for GitHub Releases, use `zip -j` (junk paths) and resolve the output directory dynamically with `--show-bin-path` (Swift 6.4 switched SwiftPM to `.build/out/Products/Release/`):
+```bash
+zip -j richclip.zip "$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/richclip"
+```
 
 ### Versioning with `release-please`
 We use `googleapis/release-please-action` to automatically generate changelogs and GitHub Releases based on Conventional Commits (e.g., `feat:`, `fix:`).
 *   **What we learned:** `release-please` does **not** natively support a `swift` release type. Attempting to use `release-type: swift` will crash the action.
 *   **The Fix:** Use `release-type: simple`. This is the standard fallback for unsupported languages. It manages the Release PRs and GitHub Releases perfectly based purely on Git history.
-*   **Simplicity:** We initially tried configuring complex `release-please-config.json` and manifest files. We discovered it was overkill. By simply passing `release-type: simple` to the GitHub Action, `release-please` operates statelessly and seamlessly without cluttering the repository root with config files.
+*   **Inline Version Marker:** In `extra-files` (like `Sources/richclip/richclip.swift`), place `// x-release-please-version` inline on the same line as the version string (`version: "1.3.0", // x-release-please-version`), not on the preceding line, otherwise `release-please` skips it.
 
 ## Summary Checklist for Next Project
 1. `swift package init --type executable`
