@@ -25,7 +25,7 @@ struct RichClip: ParsableCommand {
         commandName: "richclip",
         abstract: "A native macOS clipboard tool with granular UTI type control. Ideal for enabling LLMs to inspect all clipboard formats.",
         discussion: "More info at https://github.com/iloveitaly/richclip",
-        version: "1.3.0", // x-release-please-version
+        version: "1.4.0", // x-release-please-version
         subcommands: [List.self, Copy.self, Paste.self, Main.self],
         defaultSubcommand: Main.self,
     )

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/iloveitaly/richclip/compare/v1.3.0...v1.4.0) (2026-12-19)
+
+
+### Features
+
+* add --convert flag for clipboard image conversion to PNG and JPEG ([9b9d89a](https://github.com/iloveitaly/richclip/commit/9b9d89a2cd7a54bfb341f6bffc65aa251805fbdc))
+
 ## [1.3.0](https://github.com/iloveitaly/richclip/compare/v1.2.1...v1.3.0) (2026-03-17)
 
 
