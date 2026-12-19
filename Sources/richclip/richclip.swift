@@ -11,14 +11,21 @@ struct SharedOptions: ParsableArguments {
     var base64: Bool = false
 }
 
+struct PasteOptions: ParsableArguments {
+    @Flag(
+        name: .shortAndLong,
+        help: "Convert clipboard image to --type (public.png or public.jpeg; defaults to public.png)",
+    )
+    var convert: Bool = false
+}
+
 @main
 struct RichClip: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "richclip",
         abstract: "A native macOS clipboard tool with granular UTI type control. Ideal for enabling LLMs to inspect all clipboard formats.",
         discussion: "More info at https://github.com/iloveitaly/richclip",
-        // x-release-please-version
-        version: "1.1.0",
+        version: "1.3.0", // x-release-please-version
         subcommands: [List.self, Copy.self, Paste.self, Main.self],
         defaultSubcommand: Main.self,
     )
@@ -29,12 +36,17 @@ extension RichClip {
         static let configuration = CommandConfiguration(shouldDisplay: false)
 
         @OptionGroup var shared: SharedOptions
+        @OptionGroup var pasteOptions: PasteOptions
 
         @Argument(help: "A file path to copy to the clipboard")
         var input: String?
 
         func run() throws {
             if let input {
+                if pasteOptions.convert {
+                    fputs("Error: --convert is only supported when pasting\n", stderr)
+                    throw ExitCode(1)
+                }
                 // If an argument is provided, it's a shortcut for copying a file
                 try RichClip.performCopy(shared: shared, path: input)
                 return
@@ -42,18 +54,22 @@ extension RichClip {
 
             // If interactive (TTY), we should definitely paste.
             if isatty(STDIN_FILENO) == 1 {
-                try RichClip.performPaste(shared: shared)
+                try RichClip.performPaste(shared: shared, convert: pasteOptions.convert)
                 return
             }
 
             // If not interactive (pipe or file), read stdin and decide.
             let data = FileHandle.standardInput.readDataToEndOfFile()
             if !data.isEmpty {
+                if pasteOptions.convert {
+                    fputs("Error: --convert is only supported when pasting\n", stderr)
+                    throw ExitCode(1)
+                }
                 // Non-empty stdin: Copy
                 try RichClip.performCopy(shared: shared, dataToCopy: data)
             } else {
                 // Empty stdin: Paste
-                try RichClip.performPaste(shared: shared)
+                try RichClip.performPaste(shared: shared, convert: pasteOptions.convert)
             }
         }
     }
@@ -117,9 +133,10 @@ extension RichClip {
         static let configuration = CommandConfiguration(abstract: "Paste data from the clipboard to stdout")
 
         @OptionGroup var shared: SharedOptions
+        @OptionGroup var pasteOptions: PasteOptions
 
         func run() throws {
-            try RichClip.performPaste(shared: shared)
+            try RichClip.performPaste(shared: shared, convert: pasteOptions.convert)
         }
     }
 
@@ -138,20 +155,11 @@ extension RichClip {
                 typeToUse = type
             } else {
                 let ext = url.pathExtension.lowercased()
-                if #available(macOS 11.0, *), let utType = UTType(filenameExtension: ext) {
-                    typeToUse = utType.identifier
-                } else {
-                    // Manual fallback for common types if UTType fails or on older macOS
-                    switch ext {
-                    case "txt": typeToUse = "public.plain-text"
-                    case "png": typeToUse = "public.png"
-                    case "jpeg", "jpg": typeToUse = "public.jpeg"
-                    case "pdf": typeToUse = "com.adobe.pdf"
-                    default:
-                        fputs("Error: Could not determine UTI for extension '.\(ext)'. Use --type to specify manually.\n", stderr)
-                        throw ExitCode(1)
-                    }
+                guard let utType = UTType(filenameExtension: ext) else {
+                    fputs("Error: Could not determine UTI for extension '.\(ext)'. Use --type to specify manually.\n", stderr)
+                    throw ExitCode(1)
                 }
+                typeToUse = utType.identifier
             }
             data = try Data(contentsOf: url)
         } else {
@@ -182,25 +190,37 @@ extension RichClip {
         }
     }
 
-    static func performPaste(shared: SharedOptions) throws {
+    static func performPaste(shared: SharedOptions, convert: Bool = false) throws {
         let pasteboard = NSPasteboard.general
-        let pasteboardType: NSPasteboard.PasteboardType
+        let data: Data
 
-        if let type = shared.type {
-            pasteboardType = NSPasteboard.PasteboardType(type)
-        } else if let types = pasteboard.types, !types.isEmpty {
-            // Default to the first (richest) type available.
-            // Standard macOS practice is to put the richest representation first.
-            pasteboardType = types[0]
+        if convert {
+            let targetUTI = shared.type ?? UTType.png.identifier
+            do {
+                data = try ImageConverter.pasteImageData(from: pasteboard, targetUTI: targetUTI)
+            } catch let error as ImageConversionError {
+                fputs("Error: \(error.localizedDescription)\n", stderr)
+                throw ExitCode(1)
+            }
         } else {
-            fputs("Error: Clipboard is empty\n", stderr)
-            throw ExitCode(1)
-        }
+            let pasteboardType: NSPasteboard.PasteboardType
+            if let type = shared.type {
+                pasteboardType = NSPasteboard.PasteboardType(type)
+            } else if let types = pasteboard.types, !types.isEmpty {
+                // Default to the first (richest) type available.
+                // Standard macOS practice is to put the richest representation first.
+                pasteboardType = types[0]
+            } else {
+                fputs("Error: Clipboard is empty\n", stderr)
+                throw ExitCode(1)
+            }
 
-        guard let data = pasteboard.data(forType: pasteboardType) else {
-            let availableTypes = pasteboard.types?.map(\.rawValue).joined(separator: ", ") ?? "none"
-            fputs("Error: No data found for type '\(pasteboardType.rawValue)'. Available types: \(availableTypes)\n", stderr)
-            throw ExitCode(1)
+            guard let pasteboardData = pasteboard.data(forType: pasteboardType) else {
+                let availableTypes = pasteboard.types?.map(\.rawValue).joined(separator: ", ") ?? "none"
+                fputs("Error: No data found for type '\(pasteboardType.rawValue)'. Available types: \(availableTypes)\n", stderr)
+                throw ExitCode(1)
+            }
+            data = pasteboardData
         }
 
         if shared.base64 {

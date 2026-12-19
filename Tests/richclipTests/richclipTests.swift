@@ -1,10 +1,49 @@
 import AppKit
 import XCTest
 
-final class richclipTests: XCTestCase {
+struct CLIResult {
+    let status: Int32
+    let stdout: Data
+    let stderr: Data
+}
+
+func richClipBinaryPath() -> String {
+    // Use the test bundle URL because Bundle.main points at xctest inside Xcode.app.
+    Bundle(for: RichClipTests.self).bundleURL
+        .deletingLastPathComponent()
+        .appendingPathComponent("richclip")
+        .path
+}
+
+func runRichClip(arguments: [String], binaryPath: String = richClipBinaryPath()) throws -> CLIResult {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: binaryPath)
+    process.arguments = arguments
+
+    let stdoutPipe = Pipe()
+    let stderrPipe = Pipe()
+    process.standardOutput = stdoutPipe
+    process.standardError = stderrPipe
+
+    try process.run()
+    process.waitUntilExit()
+
+    return CLIResult(
+        status: process.terminationStatus,
+        stdout: stdoutPipe.fileHandleForReading.readDataToEndOfFile(),
+        stderr: stderrPipe.fileHandleForReading.readDataToEndOfFile(),
+    )
+}
+
+final class RichClipTests: XCTestCase {
     override func setUp() {
         super.setUp()
         NSPasteboard.general.clearContents()
+    }
+
+    override func tearDown() {
+        NSPasteboard.general.clearContents()
+        super.tearDown()
     }
 
     func testListTypes() {
@@ -20,10 +59,10 @@ final class richclipTests: XCTestCase {
         XCTAssertTrue(types.contains(.string))
     }
 
-    func testCopyAndPasteString() throws {
+    func testCopyAndPasteString() {
         let testString = "Hello, World!"
         let type = NSPasteboard.PasteboardType.string
-        let data = try XCTUnwrap(testString.data(using: .utf8))
+        let data = Data(testString.utf8)
 
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
@@ -39,7 +78,7 @@ final class richclipTests: XCTestCase {
     }
 
     func testCustomType() {
-        let testData = "custom data".data(using: .utf8)!
+        let testData = Data("custom data".utf8)
         let customType = NSPasteboard.PasteboardType("com.example.custom")
 
         let pasteboard = NSPasteboard.general
@@ -55,65 +94,32 @@ final class richclipTests: XCTestCase {
     }
 
     func testBinaryOutput() throws {
-        // Ensure there is something in the clipboard
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("test", forType: .string)
 
-        // Find the binary path
-        let binaryPath = Bundle.main.bundlePath.components(separatedBy: ".build")[0] + ".build/debug/richclip"
+        let binaryPath = richClipBinaryPath()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: binaryPath))
 
-        // Skip if binary doesn't exist (e.g. running from Xcode without build)
-        guard FileManager.default.fileExists(atPath: binaryPath) else {
-            return
-        }
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: binaryPath)
-        process.arguments = ["list"]
-
-        let pipe = Pipe()
-        process.standardOutput = pipe
-
-        try process.run()
-        process.waitUntilExit()
-
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        let output = String(data: data, encoding: .utf8) ?? ""
-
-        XCTAssertEqual(process.terminationStatus, 0)
-        XCTAssertFalse(output.isEmpty)
+        let result = try runRichClip(arguments: ["list"], binaryPath: binaryPath)
+        XCTAssertEqual(result.status, 0)
+        XCTAssertFalse(result.stdout.isEmpty)
     }
 
     func testEmptyClipboardError() throws {
-        // Clear clipboard
         NSPasteboard.general.clearContents()
 
-        // Find the binary path
-        let binaryPath = Bundle.main.bundlePath.components(separatedBy: ".build")[0] + ".build/debug/richclip"
-        guard FileManager.default.fileExists(atPath: binaryPath) else {
-            return
-        }
+        let binaryPath = richClipBinaryPath()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: binaryPath))
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: binaryPath)
-        process.arguments = ["list"]
-
-        let pipe = Pipe()
-        process.standardError = pipe
-
-        try process.run()
-        process.waitUntilExit()
-
-        XCTAssertEqual(process.terminationStatus, 1)
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        let errorOutput = String(data: data, encoding: .utf8) ?? ""
+        let result = try runRichClip(arguments: ["list"], binaryPath: binaryPath)
+        XCTAssertEqual(result.status, 1)
+        let errorOutput = String(data: result.stderr, encoding: .utf8) ?? ""
         XCTAssertTrue(errorOutput.contains("Error: Clipboard is empty"))
     }
 
     func testJsonOutput() throws {
-        // Prepare clipboard with a mix of text and simulated binary data
-        let textData = "test string".data(using: .utf8)!
-        let binaryData = Data([0x00, 0xFF, 0xDE, 0xAD, 0xBE, 0xEF]) // Invalid UTF-8
+        let textData = Data("test string".utf8)
+        let binaryData = Data([0x00, 0xFF, 0xDE, 0xAD, 0xBE, 0xEF])
         let customType = NSPasteboard.PasteboardType("com.example.binary")
 
         let pasteboard = NSPasteboard.general
@@ -121,27 +127,13 @@ final class richclipTests: XCTestCase {
         pasteboard.setData(textData, forType: .string)
         pasteboard.setData(binaryData, forType: customType)
 
-        // Find the binary path
-        let binaryPath = Bundle.main.bundlePath.components(separatedBy: ".build")[0] + ".build/debug/richclip"
-        guard FileManager.default.fileExists(atPath: binaryPath) else {
-            return
-        }
+        let binaryPath = richClipBinaryPath()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: binaryPath))
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: binaryPath)
-        process.arguments = ["list", "--json"]
+        let result = try runRichClip(arguments: ["list", "--json"], binaryPath: binaryPath)
+        XCTAssertEqual(result.status, 0)
 
-        let pipe = Pipe()
-        process.standardOutput = pipe
-
-        try process.run()
-        process.waitUntilExit()
-
-        XCTAssertEqual(process.terminationStatus, 0)
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-
-        // Parse JSON
-        let json = try JSONSerialization.jsonObject(with: data) as? [[String: String]]
+        let json = try JSONSerialization.jsonObject(with: result.stdout) as? [[String: String]]
         XCTAssertNotNil(json)
 
         let stringEntry = json?.first { $0["type"] == "public.utf8-plain-text" }
@@ -152,8 +144,8 @@ final class richclipTests: XCTestCase {
     }
 
     func testRichestTypeFallback() throws {
-        let htmlData = "<b>html</b>".data(using: .utf8)!
-        let textData = "text".data(using: .utf8)!
+        let htmlData = Data("<b>html</b>".utf8)
+        let textData = Data("text".utf8)
 
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
@@ -162,23 +154,11 @@ final class richclipTests: XCTestCase {
         pasteboard.setData(htmlData, forType: .html)
         pasteboard.setData(textData, forType: .string)
 
-        let binaryPath = Bundle.main.bundlePath.components(separatedBy: ".build")[0] + ".build/debug/richclip"
-        guard FileManager.default.fileExists(atPath: binaryPath) else {
-            return
-        }
+        let binaryPath = richClipBinaryPath()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: binaryPath))
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: binaryPath)
-        process.arguments = ["paste"]
-
-        let pipe = Pipe()
-        process.standardOutput = pipe
-
-        try process.run()
-        process.waitUntilExit()
-
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        let output = String(data: data, encoding: .utf8) ?? ""
+        let result = try runRichClip(arguments: ["paste"], binaryPath: binaryPath)
+        let output = String(data: result.stdout, encoding: .utf8) ?? ""
 
         // Should pick HTML because it's the first type declared
         XCTAssertEqual(output, "<b>html</b>")
@@ -190,20 +170,13 @@ final class richclipTests: XCTestCase {
         try content.write(to: tempFile, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: tempFile) }
 
-        let binaryPath = Bundle.main.bundlePath.components(separatedBy: ".build")[0] + ".build/debug/richclip"
-        guard FileManager.default.fileExists(atPath: binaryPath) else { return }
+        let binaryPath = richClipBinaryPath()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: binaryPath))
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: binaryPath)
-        process.arguments = [tempFile.path]
-
-        try process.run()
-        process.waitUntilExit()
-
-        XCTAssertEqual(process.terminationStatus, 0)
+        let result = try runRichClip(arguments: [tempFile.path], binaryPath: binaryPath)
+        XCTAssertEqual(result.status, 0)
 
         let pasteboard = NSPasteboard.general
-        // On macOS, text file UTI might be public.plain-text
         let data = pasteboard.data(forType: NSPasteboard.PasteboardType("public.plain-text"))
             ?? pasteboard.data(forType: .string)
 
@@ -214,23 +187,16 @@ final class richclipTests: XCTestCase {
     }
 
     func testCopyImageSubcommand() throws {
-        // Create a dummy PNG file (just some bytes with .png extension)
         let tempFile = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("test.png")
-        let content = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) // PNG signature
+        let content = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
         try content.write(to: tempFile)
         defer { try? FileManager.default.removeItem(at: tempFile) }
 
-        let binaryPath = Bundle.main.bundlePath.components(separatedBy: ".build")[0] + ".build/debug/richclip"
-        guard FileManager.default.fileExists(atPath: binaryPath) else { return }
+        let binaryPath = richClipBinaryPath()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: binaryPath))
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: binaryPath)
-        process.arguments = ["copy", tempFile.path]
-
-        try process.run()
-        process.waitUntilExit()
-
-        XCTAssertEqual(process.terminationStatus, 0)
+        let result = try runRichClip(arguments: ["copy", tempFile.path], binaryPath: binaryPath)
+        XCTAssertEqual(result.status, 0)
 
         let pasteboard = NSPasteboard.general
         let data = pasteboard.data(forType: .png)
@@ -244,18 +210,12 @@ final class richclipTests: XCTestCase {
         try content.write(to: tempFile)
         defer { try? FileManager.default.removeItem(at: tempFile) }
 
-        let binaryPath = Bundle.main.bundlePath.components(separatedBy: ".build")[0] + ".build/debug/richclip"
-        guard FileManager.default.fileExists(atPath: binaryPath) else { return }
+        let binaryPath = richClipBinaryPath()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: binaryPath))
 
         let customType = "com.example.mytype"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: binaryPath)
-        process.arguments = ["--type", customType, tempFile.path]
-
-        try process.run()
-        process.waitUntilExit()
-
-        XCTAssertEqual(process.terminationStatus, 0)
+        let result = try runRichClip(arguments: ["--type", customType, tempFile.path], binaryPath: binaryPath)
+        XCTAssertEqual(result.status, 0)
 
         let pasteboard = NSPasteboard.general
         let data = pasteboard.data(forType: NSPasteboard.PasteboardType(customType))
